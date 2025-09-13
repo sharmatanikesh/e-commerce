@@ -7,7 +7,7 @@ import (
 	token "github/sharmatanikesh/ecommerce/tokens"
 )
 
-func Authenntication()gin.HandlerFunc{
+func Authentication()gin.HandlerFunc{
 
 	return func(c *gin.Context){
 		ClientToken:=c.Request.Header.Get("token")
