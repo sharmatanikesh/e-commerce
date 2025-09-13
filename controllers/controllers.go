@@ -139,7 +139,7 @@ func Login() gin.HandlerFunc {
 			fmt.Println(msg)
 			return
 		}
-		token, refreshToken, _ := generate.TokenGenerator(*founduser.Email, *founduser.First_Name, *founduser.Last_Name, founduser.User_ID)
+		token, refreshToken, _ := generate.TokenGenerator(*founduser.Email, *founduser.First_Name, *founduser.Last_Name, founduser.User_Id)
 		defer cancel()
 		generate.UpdateAllTokens(token,refreshToken,founduser.User_Id)
 		c.JSON(http.StatusFound, founduser)
