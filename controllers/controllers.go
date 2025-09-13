@@ -2,26 +2,47 @@ package controllers
 
 import (
 	"context"
+	"fmt"
+	"github/sharmatanikesh/ecommerce/database"
 	"github/sharmatanikesh/ecommerce/models"
+	generate "github/sharmatanikesh/ecommerce/tokens"
 	"log"
 	"net/http"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/go-playground/validator/v10"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/mongo"
+	"golang.org/x/crypto/bcrypt"
 )
 
+var UserCollection *mongo.Collection = database.UserData(database.Client, "Users")
+var ProductCollection *mongo.Collection = database.ProductData(database.Client, "Products")
+var Validate = validator.New()
+
 //HashPassword
-
 func HashPassword(password string) string{
-
+	bytes,err :=bcrypt.GenerateFromPassword([]byte(password),14)
+	if err!=nil{
+		log.Panic(err)
+	}
+	return string(bytes)
 }
 
 
 //VerifyPassword
 func VerifyPassword(password string, givenPassword string)(bool,string){
+	err:=bcrypt.CompareHashAndPassword([]byte(givenPassword),[]byte(password))
 
+	valid :=true
+	msg:=""
+	if err!=nil{
+		msg="login or password is incorrect"
+		valid=false
+	}
+	return valid,msg
 }
 
 
@@ -95,30 +116,124 @@ func Signup() gin.HandlerFunc{
 }
 
 //Login
-func Login()gin.HandlerFunc{
-	return func (c *gin.Context){
-		var ctx, cancel = context.WithTimeout(context.Background(),10*time.Second)
-
+func Login() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var ctx, cancel = context.WithTimeout(context.Background(), 100*time.Second)
 		defer cancel()
-
 		var user models.User
-		if err:=c.BindJSON(&user);err!=nil{
-			c.JSON(http.StatusBadRequest,gin.H{"error":err})
+		var founduser models.User
+		if err := c.BindJSON(&user); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err})
+			return
 		}
+		err := UserCollection.FindOne(ctx, bson.M{"email": user.Email}).Decode(&founduser)
+		defer cancel()
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "login or password incorrect"})
+			return
+		}
+		PasswordIsValid, msg := VerifyPassword(*user.Password, *founduser.Password)
+		defer cancel()
+		if !PasswordIsValid {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": msg})
+			fmt.Println(msg)
+			return
+		}
+		token, refreshToken, _ := generate.TokenGenerator(*founduser.Email, *founduser.First_Name, *founduser.Last_Name, founduser.User_ID)
+		defer cancel()
+		generate.UpdateAllTokens(token,refreshToken,founduser.User_Id)
+		c.JSON(http.StatusFound, founduser)
+
 	}
 }
 
+
 //ProducutViewerAdmin
 func ProducutViewerAdmin()gin.HandlerFunc{
+	return func (c *gin.Context){
+		var ctx, cancel = context.WithTimeout(context.Background(),100*time.Second)
+		var products models.Product
+		defer cancel()
 
+		if err:=c.BindJSON(&products);err!=nil{
+			c.JSON(http.StatusBadRequest,gin.H{"error":"Not Created"})
+			return
+		}
+
+		_,anyerr:=ProductCollection.InsertOne(ctx,products)
+		if anyerr!=nil{
+			c.JSON(http.StatusInternalServerError,gin.H{"error":"Product not created"})
+			return
+		}
+
+		defer cancel()
+		c.JSON(http.StatusOK,"Successfully created the product")
+	}
 }
 
 //searchProduct
-func SearchProduct()gin.HandlerFunc{
+func SearchProduct() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var productlist []models.Product
+		var ctx, cancel = context.WithTimeout(context.Background(), 100*time.Second)
+		defer cancel()
+		cursor, err := ProductCollection.Find(ctx, bson.D{{}})
+		if err != nil {
+			c.IndentedJSON(http.StatusInternalServerError, "Someting Went Wrong Please Try After Some Time")
+			return
+		}
+		err = cursor.All(ctx, &productlist)
+		if err != nil {
+			log.Println(err)
+			c.AbortWithStatus(http.StatusInternalServerError)
+			return
+		}
+		defer cursor.Close(ctx)
+		if err := cursor.Err(); err != nil {
+			log.Println(err)
+			c.IndentedJSON(400, "invalid")
+			return
+		}
+		defer cancel()
+		c.IndentedJSON(200, productlist)
 
+	}
 }
+
 
 //searchProductByQuery
 func SearchProductByQuery()gin.HandlerFunc{
+	return func(c *gin.Context){
+		var searchedProducts []models.Product
 
+		queryParam:=c.Query("name")
+
+		if queryParam==""{
+			log.Println("query is empty")
+			c.Header("Content-Type","application-json")
+			c.JSON(http.StatusNotFound,gin.H{"error":"Invalid search index"})
+			c.Abort()
+			return 
+		}
+
+		var ctx,cancel = context.WithTimeout(context.Background(),100*time.Second)
+		defer cancel()
+
+		searchQueryDB,err:=ProductCollection.Find(ctx,bson.M{"product_name":bson.M{"$regex":queryParam}})
+		if err!=nil{
+			log.Println(err)
+			c.JSON(http.StatusInternalServerError,gin.H{"error":"Something went wrong"})
+			return
+		}
+
+		err=searchQueryDB.All(ctx,&searchedProducts)
+		defer searchQueryDB.Close(ctx)
+		if err:=searchQueryDB.Err();err!=nil{
+			log.Println(err)
+			c.JSON(http.StatusInternalServerError,gin.H{"error":"Something went wrong"})
+			return
+		}
+		defer cancel()
+		c.JSON(http.StatusOK,searchedProducts)
+	}
 }
